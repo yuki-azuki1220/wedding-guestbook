@@ -115,8 +115,13 @@
 
       try {
         const data = await loadData();
-        const record = data.users?.[guestName];
-        if (!record) {
+        const storedRecords = data.users?.[guestName];
+        const records = Array.isArray(storedRecords)
+          ? storedRecords
+          : storedRecords
+            ? [storedRecords]
+            : [];
+        if (records.length === 0) {
           showError();
           return;
         }
@@ -124,23 +129,36 @@
         const material = await crypto.subtle.importKey(
           "raw", new TextEncoder().encode(keyword), "PBKDF2", false, ["deriveKey"]
         );
-        const key = await crypto.subtle.deriveKey(
-          {
-            name: "PBKDF2",
-            salt: decodeBase64(record.salt),
-            iterations: data.iterations || 200000,
-            hash: "SHA-256"
-          },
-          material,
-          { name: "AES-GCM", length: 256 },
-          false,
-          ["decrypt"]
-        );
-        const plaintext = await crypto.subtle.decrypt(
-          { name: "AES-GCM", iv: decodeBase64(record.nonce) },
-          key,
-          decodeBase64(record.ciphertext)
-        );
+        let plaintext;
+        for (const record of records) {
+          try {
+            const key = await crypto.subtle.deriveKey(
+              {
+                name: "PBKDF2",
+                salt: decodeBase64(record.salt),
+                iterations: data.iterations || 200000,
+                hash: "SHA-256"
+              },
+              material,
+              { name: "AES-GCM", length: 256 },
+              false,
+              ["decrypt"]
+            );
+            plaintext = await crypto.subtle.decrypt(
+              { name: "AES-GCM", iv: decodeBase64(record.nonce) },
+              key,
+              decodeBase64(record.ciphertext)
+            );
+            break;
+          } catch {
+            // Try the next record when a name has multiple guests.
+          }
+        }
+        if (!plaintext) {
+          showError();
+          return;
+        }
+
         messageBody.textContent = new TextDecoder().decode(plaintext);
         letterCard.hidden = false;
         requestAnimationFrame(() => {
